@@ -1,3 +1,4 @@
+#### 问题复现
 ```python
 import asyncio
 from asyncio import run
@@ -37,6 +38,7 @@ if __name__ == '__main__':
 ```
 使用redis-py（4.4.0及以上版本，4.3.5以下版本不会出现问题） 执行上述代码的时候，结果出现混乱。
 
+#### 原因
 先上直接原因：4.3.5和4.4.0对比，4.3.5对所有错误进行了链接断开处理，在4.4.0版本进行了修改，对asyncio.CanceledError单独捕获，却没有进行处理。导致这个带有buffer的连接被后续继续使用，出现了返回值混乱现象。
 ```python
 # redis-py源码（redis/asyncio/connection.py）
@@ -122,7 +124,8 @@ if __name__ == '__main__':
             raise response from None
         return response
 ```
-#### redis-py， asyncio， redis-server交互图
+#### 详细分析
+redis-py， asyncio， redis-server交互图
 ```mermaid
     sequenceDiagram
     redis-py ->> +asyncio:建立redis conn，send command
@@ -132,17 +135,15 @@ if __name__ == '__main__':
     asyncio ->> redis-py:返回response给redis-py
 
 ```
-详细分析如下：（先看上图）
+1. task.cancel() 取消了正在运行中的协程，而这个协程包含2个步骤的IO, 发送和接收， 发送：将redis业务层命令发送到redis服务，即将redis命令写入到socket流中，接收：接受redis服务返回的报文，即将报文读到缓存buffer中。
 
-task.cancel() 取消了正在运行中的协程，而这个协程包含2个步骤的IO, 发送和接收， 发送：将redis业务层命令发送到redis服务，即将redis命令写入到socket流中，接收：接受redis服务返回的报文，即将报文读到缓存buffer中。
+2. 在asyncio中，封装了reader和writer2个对象对socket进行读写，分别在2个协程中进行操作，redis-py的异步连接正是基于asyncio。
 
-在asyncio中，封装了reader和writer2个对象对socket进行读写，分别在2个协程中进行操作，redis-py的异步连接正是基于asyncio。
+3. 当asyncio连接到redis服务后，建立一个conn对象，管理着其内部所有的信息，(此时reader和writer对象已经就绪，监听redis服务端口的socket)，
 
-当asyncio连接到redis服务后，建立一个conn对象，管理着其内部所有的信息，(此时reader和writer对象已经就绪，监听redis服务端口的socket)，
+4. 当进行业务层的redis操作时，通过writer将命令发送到redis服务，redis执行命令后并回复报文。reader将报文写入到缓存buffer中，再异步读这个buffer回复给业务层，最后删除这个buffer。（注意：这个异步读取Buffer的协程会一直异步阻塞） 
 
-当进行业务层的redis操作时，通过writer将命令发送到redis服务，redis执行命令后并回复报文。reader将报文写入到缓存buffer中，再异步读这个buffer回复给业务层，最后删除这个buffer。（注意：这个异步读取Buffer的协程会一直异步阻塞） 
-
-在发送了命令后，取消这个业务层的task，那这个task内部正在运行的协程被取消(正是这个异步阻塞的reader读buffer的这个协程)就会抛出asyncio.CanceledError，导致这个reader清理buffer。上层业务也收到这个task被取消了。但是其实它的命令已经发送并且报文已经收到，取消的是读buffer发送到业务层和删除buffer的协程。所以导致这个连接conn对象下的buffer就会残留上一个被取消的报文。最终导致了取值混乱的现象。
+5. 在发送了命令后，取消这个业务层的task，那这个task内部正在运行的协程被取消(正是这个异步阻塞的reader读buffer的这个协程)就会抛出asyncio.CanceledError，导致这个reader清理buffer。上层业务也收到这个task被取消了。但是其实它的命令已经发送并且报文已经收到，取消的是读buffer发送到业务层和删除buffer的协程。所以导致这个连接conn对象下的buffer就会残留上一个被取消的报文。最终导致了取值混乱的现象。
 
 redis-py源码（redis/asyncio/client.py），先发送命令，后解析返回报文的
 ```python
@@ -227,4 +228,5 @@ redis/asyncio/connection.py）reader读取buffer的信息
 在最新的版本中，redis-py维护者已经将这个问题修复，方法和(4)一样。
 https://github.com/redis/redis-py/pull/2695/files
 
+#### 总结
 综上, 在asyncio中使用协程任务并发，异步操作的时候，对协程状态的改变应当谨慎，它只能改变用户态的协程状态，而无法对已经正在内核态发生调用或已执行IO正在回调的任务进行改变。应该自行对任务asyncio.CanceledError的错误进行处理。
