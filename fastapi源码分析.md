@@ -189,3 +189,7 @@ class Router:
 #### [手把手带你写一个 Web 框架 (geekbang.org)](https://time.geekbang.org/column/intro/100090601)
 
 #### [将fastapi框架日志写入文件](http://wiki.al.com/pages/viewpage.action?pageId=117251847)
+
+#### [fastapi源码解析](https://www.jianshu.com/c/41c0359b1863)
+
+##### [协程是如何实现的](https://mp.weixin.qq.com/s?__biz=MzUyOTk2MTcwNg==&mid=2247495975&idx=1&sn=759954903224068cbb58ee6886b774d8&chksm=fa5bb6a2cd2c3fb40b62ccb0c2b377eac4db3f0817114ac54f808b7b8a2481fea421db96ce99&mpshare=1&scene=1&srcid=0517sIhTa3NIhJrz6aNYvTCv&sharer_sharetime=1652781772852&sharer_shareid=a799a88f437dc3bb5f4b42869b3b08e8&version=4.1.22.90918&platform=mac&nwr_flag=1#wechat_redirect)
